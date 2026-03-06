@@ -1,0 +1,128 @@
+pipeline {
+    agent any
+
+    environment {
+        // Docker Hub credentials (configure in Jenkins > Credentials)
+        DOCKERHUB_CREDENTIALS = credentials('dockerhub-credentials')
+        DOCKER_IMAGE          = "navinkumarm1623/simple-webapp"
+        DOCKER_TAG            = "${env.BUILD_NUMBER}"
+
+        // EC2 SSH credentials (configure in Jenkins > Credentials)
+        EC2_SSH_KEY           = credentials('ec2-ssh-key')
+        EC2_USER              = "ec2-user"
+        EC2_HOST              = "${env.EC2_HOST}" // Set in Jenkins environment or pass as param
+        APP_PORT              = "3000"
+        CONTAINER_NAME        = "simple-webapp"
+    }
+
+    stages {
+
+        stage('🔍 Checkout') {
+            steps {
+                echo "Checking out source code..."
+                checkout scm
+            }
+        }
+
+        stage('🧪 Test') {
+            steps {
+                echo "Running application tests..."
+                sh '''
+                    cd app
+                    npm install
+                    npm test --if-present
+                '''
+            }
+        }
+
+        stage('🐳 Build Docker Image') {
+            steps {
+                echo "Building Docker image: ${DOCKER_IMAGE}:${DOCKER_TAG}"
+                sh '''
+                    docker build -t ${DOCKER_IMAGE}:${DOCKER_TAG} ./app
+                    docker tag ${DOCKER_IMAGE}:${DOCKER_TAG} ${DOCKER_IMAGE}:latest
+                '''
+            }
+        }
+
+        stage('🔐 Login to Docker Hub') {
+            steps {
+                echo "Logging into Docker Hub..."
+                sh '''
+                    echo ${DOCKERHUB_CREDENTIALS_PSW} | docker login \
+                        -u ${DOCKERHUB_CREDENTIALS_USR} \
+                        --password-stdin
+                '''
+            }
+        }
+
+        stage('📤 Push Docker Image') {
+            steps {
+                echo "Pushing image to Docker Hub..."
+                sh '''
+                    docker push ${DOCKER_IMAGE}:${DOCKER_TAG}
+                    docker push ${DOCKER_IMAGE}:latest
+                '''
+            }
+        }
+
+        stage('🚀 Deploy to EC2') {
+            steps {
+                echo "Deploying to EC2 instance at ${EC2_HOST}..."
+                sh '''
+                    ssh -o StrictHostKeyChecking=no \
+                        -i ${EC2_SSH_KEY} \
+                        ${EC2_USER}@${EC2_HOST} << 'ENDSSH'
+
+                        echo "==> Pulling latest Docker image..."
+                        docker pull ${DOCKER_IMAGE}:latest
+
+                        echo "==> Stopping existing container (if any)..."
+                        docker stop ${CONTAINER_NAME} 2>/dev/null || true
+                        docker rm   ${CONTAINER_NAME} 2>/dev/null || true
+
+                        echo "==> Starting new container..."
+                        docker run -d \
+                            --name ${CONTAINER_NAME} \
+                            --restart always \
+                            -p ${APP_PORT}:3000 \
+                            ${DOCKER_IMAGE}:latest
+
+                        echo "==> Deployment complete!"
+                        docker ps | grep ${CONTAINER_NAME}
+ENDSSH
+                '''
+            }
+        }
+
+        stage('✅ Health Check') {
+            steps {
+                echo "Running health check on deployed app..."
+                sh '''
+                    sleep 5
+                    curl --fail http://${EC2_HOST}:${APP_PORT}/health || \
+                        (echo "Health check failed!" && exit 1)
+                    echo "App is live and healthy!"
+                '''
+            }
+        }
+    }
+
+    post {
+        success {
+            echo """
+            ✅ Pipeline SUCCESS!
+            Image : ${DOCKER_IMAGE}:${DOCKER_TAG}
+            Server: http://${EC2_HOST}:${APP_PORT}
+            """
+        }
+        failure {
+            echo "❌ Pipeline FAILED. Check logs above for details."
+        }
+        always {
+            echo "Cleaning up local Docker images..."
+            sh "docker rmi ${DOCKER_IMAGE}:${DOCKER_TAG} 2>/dev/null || true"
+            sh "docker logout"
+        }
+    }
+}
