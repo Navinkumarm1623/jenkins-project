@@ -206,7 +206,7 @@ docker run -p 3000:3000 simple-webapp
 
 **Navin Kumar M**
 - GitHub: [@Navinkumarm1623](https://github.com/Navinkumarm1623)
-- LinkedIn: [Connect with me](https://linkedin.com/in/navinkumarm1623)
+- LinkedIn: [Connect with me](https://www.linkedin.com/in/naveenkumarm9/)
 
 ---
 
